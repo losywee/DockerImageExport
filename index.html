@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Offline Docker Image Exporter — GitHub Actions Launcher</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .pulse-dot {
+      animation: pulseDot 1.4s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Top Header -->
+  <header class="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0 text-indigo-400">
+          <i data-lucide="package" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-semibold text-white truncate">Docker Image Exporter</h1>
+          <p class="text-xs text-slate-400 truncate">GitHub Actions &rarr; Tarball &rarr; Direct Download URL</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-demo" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          <i data-lucide="play-circle" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Demo Run</span>
+        </button>
+        <button id="btn-toggle-settings" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 transition">
+          <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">GitHub Config</span>
+          <span id="config-status-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <!-- Collapsible GitHub Settings Panel -->
+    <section id="settings-panel" class="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+            <i data-lucide="key-round" class="w-4 h-4 text-indigo-400"></i>
+            GitHub Repository &amp; Token Configuration
+          </h2>
+          <p class="text-xs text-slate-400 mt-1">
+            Your token stays strictly in your browser and is only sent directly to <span class="mono text-slate-300">api.github.com</span>. Needs a fine-grained PAT with <span class="text-slate-200 font-medium">Actions (Read &amp; Write)</span> and <span class="text-slate-200 font-medium">Contents (Read)</span>.
+          </p>
+        </div>
+        <button id="btn-close-settings" type="button" class="text-slate-400 hover:text-slate-200 p-1 rounded-lg hover:bg-slate-800 transition" aria-label="Collapse settings">
+          <i data-lucide="chevron-up" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div>
+          <label for="cfg-owner" class="block text-xs font-medium text-slate-300 mb-1">Owner / Org</label>
+          <input id="cfg-owner" type="text" placeholder="octocat" autocomplete="off"
+            class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none" />
+        </div>
+        <div>
+          <label for="cfg-repo" class="block text-xs font-medium text-slate-300 mb-1">Repository</label>
+          <input id="cfg-repo" type="text" placeholder="docker-exporter" autocomplete="off"
+            class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none" />
+        </div>
+        <div>
+          <label for="cfg-branch" class="block text-xs font-medium text-slate-300 mb-1">Branch</label>
+          <input id="cfg-branch" type="text" value="main" placeholder="main" autocomplete="off"
+            class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none" />
+        </div>
+        <div>
+          <label for="cfg-workflow" class="block text-xs font-medium text-slate-300 mb-1">Workflow File</label>
+          <input id="cfg-workflow" type="text" value="export-docker-image.yml" placeholder="export-docker-image.yml" autocomplete="off"
+            class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none mono" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        <div class="sm:col-span-2">
+          <label for="cfg-token" class="block text-xs font-medium text-slate-300 mb-1">GitHub Personal Access Token (PAT)</label>
+          <div class="relative">
+            <input id="cfg-token" type="password" placeholder="github_pat_... or ghp_..." autocomplete="off"
+              class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 pl-3 pr-10 py-2 text-sm text-white placeholder-slate-500 outline-none mono" />
+            <button id="btn-toggle-token" type="button" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1" aria-label="Toggle token visibility">
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-save-config" type="button" class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+            <i data-lucide="save" class="w-3.5 h-3.5"></i>
+            Save Locally
+          </button>
+          <button id="btn-clear-config" type="button" class="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-slate-700 transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            Clear
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- View Tabs -->
+    <div class="flex items-center gap-2 border-b border-slate-800">
+      <button id="tab-export" type="button" class="px-4 py-2.5 text-sm font-medium border-b-2 border-indigo-500 text-white transition flex items-center gap-2">
+        <i data-lucide="rocket" class="w-4 h-4 text-indigo-400"></i>
+        New Export
+      </button>
+      <button id="tab-history" type="button" class="px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition flex items-center gap-2">
+        <i data-lucide="history" class="w-4 h-4"></i>
+        Recent Releases
+        <span id="history-count-badge" class="hidden text-[11px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300">0</span>
+      </button>
+    </div>
+
+    <!-- TAB 1: New Export -->
+    <div id="view-export" class="space-y-6">
+      <form id="export-form" class="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 sm:p-6 space-y-5">
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="input-image" class="text-sm font-semibold text-white">Docker Image Reference</label>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] text-slate-400">Quick fill:</span>
+              <button type="button" data-quick-image="nginx:alpine" class="quick-fill-btn text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 mono transition">nginx:alpine</button>
+              <button type="button" data-quick-image="redis:7-alpine" class="quick-fill-btn text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 mono transition">redis:7-alpine</button>
+              <button type="button" data-quick-image="postgres:16-alpine" class="quick-fill-btn text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 mono transition">postgres:16-alpine</button>
+            </div>
+          </div>
+          <input id="input-image" type="text" required placeholder="e.g. nginx:alpine, postgres:16, or ghcr.io/owner/app:v1.2"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 px-4 py-3 text-sm sm:text-base text-white placeholder-slate-500 outline-none mono" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label for="input-platform" class="block text-xs font-medium text-slate-300 mb-1.5">Target Architecture</label>
+            <select id="input-platform" class="w-full rounded-xl bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2.5 text-sm text-white outline-none mono">
+              <option value="linux/amd64" selected>linux/amd64 (x86_64)</option>
+              <option value="linux/arm64">linux/arm64 (Apple Silicon / ARM)</option>
+              <option value="linux/arm/v7">linux/arm/v7</option>
+              <option value="linux/386">linux/386</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="input-tag" class="block text-xs font-medium text-slate-300 mb-1.5">Release Tag <span class="text-slate-500">(optional)</span></label>
+            <input id="input-tag" type="text" placeholder="Auto-generated if blank"
+              class="w-full rounded-xl bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none mono" />
+          </div>
+
+          <div class="flex items-end">
+            <label class="w-full flex items-center justify-between gap-3 rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 cursor-pointer hover:border-slate-600 transition">
+              <div>
+                <div class="text-sm font-medium text-white">Gzip Compress</div>
+                <div class="text-[11px] text-slate-400">Output <span class="mono">.tar.gz</span></div>
+              </div>
+              <input id="input-compress" type="checkbox" checked class="w-4 h-4 accent-indigo-500 rounded cursor-pointer" />
+            </label>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p class="text-xs text-slate-400 flex items-center gap-1.5">
+            <i data-lucide="info" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+            Triggers <span class="mono text-slate-300">workflow_dispatch</span> and polls until the direct download link is ready.
+          </p>
+          <button id="btn-submit" type="submit" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-lg shadow-indigo-500/20 transition">
+            <i data-lucide="download-cloud" class="w-4 h-4"></i>
+            <span>Trigger Remote Export</span>
+          </button>
+        </div>
+      </form>
+
+      <!-- Live Job Status & Result Card -->
+      <section id="job-card" class="hidden rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden">
+        <!-- Status Header -->
+        <div class="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-900">
+          <div class="flex items-center gap-3 min-w-0">
+            <span id="job-status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+              <span class="w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>
+              Dispatching...
+            </span>
+            <span id="job-title" class="text-sm font-semibold text-white truncate mono"></span>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-slate-400">
+            <span id="job-timer" class="mono">00:00</span>
+            <a id="job-run-link" href="https://github.com" target="_blank" rel="noopener noreferrer" class="hidden inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 font-medium">
+              <span>View Actions Run</span>
+              <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            </a>
+            <button id="btn-stop-poll" type="button" class="hidden text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+              Cancel Poll
+            </button>
+          </div>
+        </div>
+
+        <!-- Step Progress Strip -->
+        <div class="px-5 py-4 bg-slate-950/50 border-b border-slate-800/80">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div id="step-1" class="flex items-center gap-2 text-slate-400">
+              <span class="step-dot w-2.5 h-2.5 rounded-full bg-slate-700 shrink-0"></span>
+              <span>1. Dispatch API</span>
+            </div>
+            <div id="step-2" class="flex items-center gap-2 text-slate-400">
+              <span class="step-dot w-2.5 h-2.5 rounded-full bg-slate-700 shrink-0"></span>
+              <span>2. Runner Queued</span>
+            </div>
+            <div id="step-3" class="flex items-center gap-2 text-slate-400">
+              <span class="step-dot w-2.5 h-2.5 rounded-full bg-slate-700 shrink-0"></span>
+              <span>3. Pull &amp; Tarball</span>
+            </div>
+            <div id="step-4" class="flex items-center gap-2 text-slate-400">
+              <span class="step-dot w-2.5 h-2.5 rounded-full bg-slate-700 shrink-0"></span>
+              <span>4. Release URL Ready</span>
+            </div>
+          </div>
+          <p id="job-message" class="text-xs text-slate-400 mt-3"></p>
+        </div>
+
+        <!-- Direct Download Results -->
+        <div id="job-results" class="hidden p-5 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-emerald-400 flex items-center gap-2">
+              <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+              Direct Download Links Ready
+            </h3>
+            <span id="result-release-tag" class="text-xs mono px-2 py-0.5 rounded bg-slate-800 text-slate-300"></span>
+          </div>
+
+          <div id="asset-list" class="space-y-2.5"></div>
+
+          <!-- Offline Load Command -->
+          <div class="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-medium text-slate-300">Offline Import Command</span>
+              <button id="btn-copy-cmd" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                Copy Command
+              </button>
+            </div>
+            <pre id="offline-cmd" class="text-xs text-indigo-300 mono overflow-x-auto whitespace-pre-wrap break-all leading-relaxed"></pre>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- TAB 2: Recent Releases -->
+    <div id="view-history" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-white">Recent Exported Releases</h2>
+          <p class="text-xs text-slate-400">Fetches published tarballs from your configured GitHub repository.</p>
+        </div>
+        <button id="btn-refresh-history" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          Refresh Releases
+        </button>
+      </div>
+
+      <div id="history-container" class="space-y-3">
+        <div class="rounded-2xl bg-slate-900/60 border border-slate-800 border-dashed p-8 text-center text-sm text-slate-400">
+          Configure your GitHub Owner &amp; Repository above, then click <span class="text-slate-200 font-medium">Refresh Releases</span> to browse direct download URLs.
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'docker_exporter_gh_config_v1';
+
+      const state = {
+        activeTab: 'export',
+        pollingTimer: null,
+        clockTimer: null,
+        demoTimeouts: [],
+        startTime: null,
+        isRunning: false,
+        currentCmd: '',
+      };
+
+      // DOM refs
+      const els = {
+        settingsPanel: document.getElementById('settings-panel'),
+        btnToggleSettings: document.getElementById('btn-toggle-settings'),
+        btnCloseSettings: document.getElementById('btn-close-settings'),
+        configStatusDot: document.getElementById('config-status-dot'),
+        cfgOwner: document.getElementById('cfg-owner'),
+        cfgRepo: document.getElementById('cfg-repo'),
+        cfgBranch: document.getElementById('cfg-branch'),
+        cfgWorkflow: document.getElementById('cfg-workflow'),
+        cfgToken: document.getElementById('cfg-token'),
+        btnToggleToken: document.getElementById('btn-toggle-token'),
+        btnSaveConfig: document.getElementById('btn-save-config'),
+        btnClearConfig: document.getElementById('btn-clear-config'),
+
+        tabExport: document.getElementById('tab-export'),
+        tabHistory: document.getElementById('tab-history'),
+        viewExport: document.getElementById('view-export'),
+        viewHistory: document.getElementById('view-history'),
+        historyCountBadge: document.getElementById('history-count-badge'),
+
+        exportForm: document.getElementById('export-form'),
+        inputImage: document.getElementById('input-image'),
+        inputPlatform: document.getElementById('input-platform'),
+        inputTag: document.getElementById('input-tag'),
+        inputCompress: document.getElementById('input-compress'),
+        btnSubmit: document.getElementById('btn-submit'),
+        btnDemo: document.getElementById('btn-demo'),
+
+        jobCard: document.getElementById('job-card'),
+        jobStatusBadge: document.getElementById('job-status-badge'),
+        jobTitle: document.getElementById('job-title'),
+        jobTimer: document.getElementById('job-timer'),
+        jobRunLink: document.getElementById('job-run-link'),
+        btnStopPoll: document.getElementById('btn-stop-poll'),
+        jobMessage: document.getElementById('job-message'),
+        jobResults: document.getElementById('job-results'),
+        resultReleaseTag: document.getElementById('result-release-tag'),
+        assetList: document.getElementById('asset-list'),
+        offlineCmd: document.getElementById('offline-cmd'),
+        btnCopyCmd: document.getElementById('btn-copy-cmd'),
+
+        btnRefreshHistory: document.getElementById('btn-refresh-history'),
+        historyContainer: document.getElementById('history-container'),
+        toastContainer: document.getElementById('toast-container'),
+      };
+
+      function safeIconRefresh() {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+
+      function showToast(message, type) {
+        const colors = {
+          success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200',
+          error: 'bg-rose-950/95 border-rose-500/40 text-rose-200',
+          info: 'bg-slate-900/95 border-indigo-500/40 text-slate-200',
+        };
+        const toast = document.createElement('div');
+        toast.className = 'pointer-events-auto px-4 py-3 rounded-xl border text-xs font-medium shadow-xl transition-all duration-300 ' + (colors[type] || colors.info);
+        toast.textContent = message;
+        els.toastContainer.appendChild(toast);
+        setTimeout(function () {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(6px)';
+          setTimeout(function () {
+            if (toast.parentNode) toast.parentNode.removeChild(toast);
+          }, 300);
+        }, 3200);
+      }
+
+      function copyText(text, successMsg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast(successMsg || 'Copied to clipboard', 'success');
+          }).catch(function () {
+            fallbackCopy(text, successMsg);
+          });
+        } else {
+          fallbackCopy(text, successMsg);
+        }
+      }
+
+      function fallbackCopy(text, successMsg) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast(successMsg || 'Copied to clipboard', 'success');
+        } catch (err) {
+          showToast('Copy failed — please select and copy manually', 'error');
+        }
+        document.body.removeChild(ta);
+      }
+
+      function formatBytes(bytes) {
+        if (!bytes || isNaN(bytes)) return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        let i = 0;
+        let val = Number(bytes);
+        while (val >= 1024 && i < units.length - 1) {
+          val /= 1024;
+          i++;
+        }
+        return val.toFixed(val >= 10 || i === 0 ? 1 : 2) + ' ' + units[i];
+      }
+
+      function generateTag() {
+        const now = new Date();
+        const pad = function (n) { return String(n).padStart(2, '0'); };
+        const stamp = now.getUTCFullYear() + pad(now.getUTCMonth() + 1) + pad(now.getUTCDate()) + '-' + pad(now.getUTCHours()) + pad(now.getUTCMinutes()) + pad(now.getUTCSeconds());
+        const rand = Math.random().toString(36).slice(2, 6);
+        return 'export-' + stamp + '-' + rand;
+      }
+
+      function getConfig() {
+        return {
+          owner: els.cfgOwner.value.trim(),
+          repo: els.cfgRepo.value.trim(),
+          branch: els.cfgBranch.value.trim() || 'main',
+          workflow: els.cfgWorkflow.value.trim() || 'export-docker-image.yml',
+          token: els.cfgToken.value.trim(),
+        };
+      }
+
+      function updateConfigIndicator() {
+        const cfg = getConfig();
+        const ready = Boolean(cfg.owner && cfg.repo && cfg.token);
+        els.configStatusDot.className = 'w-2 h-2 rounded-full ' + (ready ? 'bg-emerald-400' : 'bg-amber-400');
+      }
+
+      function loadConfig() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const cfg = JSON.parse(raw);
+            if (cfg.owner) els.cfgOwner.value = cfg.owner;
+            if (cfg.repo) els.cfgRepo.value = cfg.repo;
+            if (cfg.branch) els.cfgBranch.value = cfg.branch;
+            if (cfg.workflow) els.cfgWorkflow.value = cfg.workflow;
+            if (cfg.token) els.cfgToken.value = cfg.token;
+          }
+        } catch (err) {
+          // Storage blocked or unavailable
+        }
+        updateConfigIndicator();
+      }
+
+      function saveConfig() {
+        const cfg = getConfig();
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+          showToast('GitHub configuration saved in browser storage.', 'success');
+        } catch (err) {
+          showToast('Configuration active for this session (browser storage unavailable).', 'info');
+        }
+        updateConfigIndicator();
+      }
+
+      function clearConfig() {
+        els.cfgOwner.value = '';
+        els.cfgRepo.value = '';
+        els.cfgBranch.value = 'main';
+        els.cfgWorkflow.value = 'export-docker-image.yml';
+        els.cfgToken.value = '';
+        try {
+          localStorage.removeItem(STORAGE_KEY);
+        } catch (err) {
+          // ignore
+        }
+        updateConfigIndicator();
+        showToast('Saved configuration cleared.', 'info');
+      }
+
+      function setTab(tab) {
+        state.activeTab = tab;
+        const isExport = tab === 'export';
+        els.viewExport.classList.toggle('hidden', !isExport);
+        els.viewHistory.classList.toggle('hidden', isExport);
+
+        els.tabExport.className = 'px-4 py-2.5 text-sm font-medium border-b-2 transition flex items-center gap-2 ' +
+          (isExport ? 'border-indigo-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200');
+        els.tabHistory.className = 'px-4 py-2.5 text-sm font-medium border-b-2 transition flex items-center gap-2 ' +
+          (!isExport ? 'border-indigo-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200');
+      }
+
+      function clearTimers() {
+        if (state.pollingTimer) {
+          clearInterval(state.pollingTimer);
+          state.pollingTimer = null;
+        }
+        if (state.clockTimer) {
+          clearInterval(state.clockTimer);
+          state.clockTimer = null;
+        }
+        state.demoTimeouts.forEach(function (id) { clearTimeout(id); });
+        state.demoTimeouts = [];
+        state.isRunning = false;
+        els.btnSubmit.disabled = false;
+        els.btnStopPoll.classList.add('hidden');
+      }
+
+      function startClock() {
+        state.startTime = Date.now();
+        els.jobTimer.textContent = '00:00';
+        if (state.clockTimer) clearInterval(state.clockTimer);
+        state.clockTimer = setInterval(function () {
+          const sec = Math.floor((Date.now() - state.startTime) / 1000);
+          const m = String(Math.floor(sec / 60)).padStart(2, '0');
+          const s = String(sec % 60).padStart(2, '0');
+          els.jobTimer.textContent = m + ':' + s;
+        }, 1000);
+      }
+
+      function setStepProgress(activeStep, failed) {
+        for (let i = 1; i <= 4; i++) {
+          const el = document.getElementById('step-' + i);
+          const dot = el.querySelector('.step-dot');
+          if (failed && i === activeStep) {
+            el.className = 'flex items-center gap-2 text-rose-400 font-medium';
+            dot.className = 'step-dot w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0';
+          } else if (i < activeStep || (activeStep === 4 && !failed && i === 4)) {
+            el.className = 'flex items-center gap-2 text-emerald-400 font-medium';
+            dot.className = 'step-dot w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
+          } else if (i === activeStep) {
+            el.className = 'flex items-center gap-2 text-indigo-300 font-medium';
+            dot.className = 'step-dot w-2.5 h-2.5 rounded-full bg-indigo-400 pulse-dot shrink-0';
+          } else {
+            el.className = 'flex items-center gap-2 text-slate-500';
+            dot.className = 'step-dot w-2.5 h-2.5 rounded-full bg-slate-700 shrink-0';
+          }
+        }
+      }
+
+      function setStatusBadge(label, tone) {
+        const styles = {
+          pending: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+          running: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+          success: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+          error: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        };
+        const dotColors = {
+          pending: 'bg-amber-400 pulse-dot',
+          running: 'bg-indigo-400 pulse-dot',
+          success: 'bg-emerald-400',
+          error: 'bg-rose-400',
+        };
+        els.jobStatusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ' + (styles[tone] || styles.pending);
+        els.jobStatusBadge.innerHTML = '<span class="w-2 h-2 rounded-full ' + (dotColors[tone] || dotColors.pending) + '"></span>' + escapeHtml(label);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function renderReleaseAssets(tag, assets) {
+        els.resultReleaseTag.textContent = tag;
+        els.assetList.innerHTML = '';
+
+        const archiveAssets = assets.filter(function (a) { return !a.name.endsWith('.sha256'); });
+        const hasSplit = archiveAssets.some(function (a) { return a.name.indexOf('.part-') !== -1; });
+
+        assets.forEach(function (asset) {
+          const row = document.createElement('div');
+          row.className = 'rounded-xl bg-slate-950 border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+
+          const isChecksum = asset.name.endsWith('.sha256');
+          row.innerHTML =
+            '<div class="min-w-0 flex-1">' +
+              '<div class="flex items-center gap-2">' +
+                '<span class="text-xs font-semibold text-white mono truncate">' + escapeHtml(asset.name) + '</span>' +
+                '<span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 shrink-0">' + escapeHtml(formatBytes(asset.size)) + '</span>' +
+                (isChecksum ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 shrink-0">SHA-256</span>' : '') +
+              '</div>' +
+              '<div class="text-[11px] text-slate-400 mono truncate mt-1">' + escapeHtml(asset.browser_download_url) + '</div>' +
+            '</div>' +
+            '<div class="flex items-center gap-2 shrink-0">' +
+              '<button type="button" data-copy-url="' + escapeHtml(asset.browser_download_url) + '" class="copy-asset-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">' +
+                '<i data-lucide="copy" class="w-3.5 h-3.5"></i>Copy URL' +
+              '</button>' +
+              '<a href="' + escapeHtml(asset.browser_download_url) + '" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">' +
+                '<i data-lucide="download" class="w-3.5 h-3.5"></i>Download' +
+              '</a>' +
+            '</div>';
+
+          els.assetList.appendChild(row);
+        });
+
+        // Build offline import command
+        let cmd = '';
+        if (hasSplit) {
+          const baseName = archiveAssets[0].name.split('.part-')[0];
+          const curlLines = archiveAssets.map(function (a) { return 'curl -L -O "' + a.browser_download_url + '"'; }).join('\n');
+          cmd = curlLines + '\ncat "' + baseName + '.part-"* > "' + baseName + '"\ndocker load -i "' + baseName + '"';
+        } else if (archiveAssets.length > 0) {
+          const mainAsset = archiveAssets[0];
+          cmd = 'curl -L -O "' + mainAsset.browser_download_url + '"\ndocker load -i "' + mainAsset.name + '"';
+        } else {
+          cmd = '# No tarball assets found in this release.';
+        }
+
+        state.currentCmd = cmd;
+        els.offlineCmd.textContent = cmd;
+        els.jobResults.classList.remove('hidden');
+        safeIconRefresh();
+      }
+
+      async function ghFetch(url, token, options) {
+        const headers = {
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+        };
+        if (token) {
+          headers['Authorization'] = 'Bearer ' + token;
+        }
+        const opts = Object.assign({ headers: headers }, options || {});
+        if (options && options.headers) {
+          opts.headers = Object.assign(headers, options.headers);
+        }
+        return fetch(url, opts);
+      }
+
+      async function triggerExport(event) {
+        event.preventDefault();
+        const cfg = getConfig();
+        const image = els.inputImage.value.trim();
+        const platform = els.inputPlatform.value;
+        const compress = els.inputCompress.checked;
+        const releaseTag = els.inputTag.value.trim() || generateTag();
+
+        if (!image) {
+          showToast('Please enter a Docker image name.', 'error');
+          return;
+        }
+        if (!cfg.owner || !cfg.repo || !cfg.token) {
+          els.settingsPanel.classList.remove('hidden');
+          showToast('Enter your GitHub Owner, Repository, and PAT in GitHub Config (or click Demo Run).', 'error');
+          return;
+        }
+
+        clearTimers();
+        state.isRunning = true;
+        els.btnSubmit.disabled = true;
+        els.jobCard.classList.remove('hidden');
+        els.jobResults.classList.add('hidden');
+        els.jobRunLink.classList.add('hidden');
+        els.btnStopPoll.classList.remove('hidden');
+
+        els.jobTitle.textContent = image + ' (' + platform + ')';
+        setStatusBadge('Dispatching', 'pending');
+        setStepProgress(1, false);
+        els.jobMessage.textContent = 'Sending workflow_dispatch event for tag ' + releaseTag + '...';
+        startClock();
+
+        const dispatchedAt = Date.now() - 5000;
+        const dispatchUrl = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/actions/workflows/' + encodeURIComponent(cfg.workflow) + '/dispatches';
+
+        try {
+          const res = await ghFetch(dispatchUrl, cfg.token, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ref: cfg.branch,
+              inputs: {
+                image: image,
+                platform: platform,
+                compress: compress,
+                release_tag: releaseTag,
+              },
+            }),
+          });
+
+          if (!res.ok) {
+            let errDetail = 'HTTP ' + res.status;
+            try {
+              const errJson = await res.json();
+              if (errJson && errJson.message) errDetail += ' — ' + errJson.message;
+            } catch (e) {}
+            throw new Error(errDetail);
+          }
+
+          let runId = null;
+          if (res.status === 200) {
+            try {
+              const dispatchData = await res.json();
+              if (dispatchData && dispatchData.workflow_run_id) {
+                runId = dispatchData.workflow_run_id;
+              }
+            } catch (e) {}
+          }
+
+          setStatusBadge('Queued', 'pending');
+          setStepProgress(2, false);
+          els.jobMessage.textContent = 'Workflow triggered! Waiting for GitHub Actions runner to pick up the job...';
+          showToast('Workflow dispatched! Polling for direct download URL...', 'success');
+
+          pollWorkflowAndRelease(cfg, releaseTag, dispatchedAt, runId);
+        } catch (err) {
+          clearTimers();
+          setStatusBadge('Failed', 'error');
+          setStepProgress(1, true);
+          els.jobMessage.textContent = 'Dispatch failed: ' + err.message;
+          showToast('Dispatch failed: ' + err.message, 'error');
+        }
+      }
+
+      function pollWorkflowAndRelease(cfg, releaseTag, dispatchedAt, knownRunId) {
+        let trackedRunId = knownRunId || null;
+
+        async function checkOnce() {
+          try {
+            // 1. Check if release already exists (fast path)
+            const relUrl = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/releases/tags/' + encodeURIComponent(releaseTag);
+            const relRes = await ghFetch(relUrl, cfg.token);
+            if (relRes.ok) {
+              const release = await relRes.json();
+              if (release && Array.isArray(release.assets) && release.assets.length > 0) {
+                clearTimers();
+                setStatusBadge('Completed', 'success');
+                setStepProgress(4, false);
+                els.jobMessage.textContent = 'Export finished! Direct download URLs are ready below.';
+                renderReleaseAssets(releaseTag, release.assets);
+                showToast('Docker image tarball is ready to download!', 'success');
+                return;
+              }
+            }
+
+            // 2. Otherwise inspect workflow run status
+            if (!trackedRunId) {
+              const runsUrl = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/actions/workflows/' + encodeURIComponent(cfg.workflow) + '/runs?event=workflow_dispatch&per_page=5';
+              const runsRes = await ghFetch(runsUrl, cfg.token);
+              if (runsRes.ok) {
+                const runsData = await runsRes.json();
+                const match = (runsData.workflow_runs || []).find(function (r) {
+                  return new Date(r.created_at).getTime() >= dispatchedAt;
+                });
+                if (match) {
+                  trackedRunId = match.id;
+                  els.jobRunLink.href = match.html_url;
+                  els.jobRunLink.classList.remove('hidden');
+                }
+              }
+            }
+
+            if (trackedRunId) {
+              const runUrl = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/actions/runs/' + trackedRunId;
+              const runRes = await ghFetch(runUrl, cfg.token);
+              if (runRes.ok) {
+                const run = await runRes.json();
+                els.jobRunLink.href = run.html_url;
+                els.jobRunLink.classList.remove('hidden');
+
+                if (run.status === 'queued' || run.status === 'waiting') {
+                  setStatusBadge('Queued', 'pending');
+                  setStepProgress(2, false);
+                  els.jobMessage.textContent = 'Run #' + run.run_number + ' is queued on GitHub Actions...';
+                } else if (run.status === 'in_progress') {
+                  setStatusBadge('Exporting', 'running');
+                  setStepProgress(3, false);
+                  els.jobMessage.textContent = 'Run #' + run.run_number + ' is pulling the image and building the tarball...';
+                } else if (run.status === 'completed') {
+                  if (run.conclusion === 'success') {
+                    // Fetch release one final time
+                    const finalRelRes = await ghFetch(relUrl, cfg.token);
+                    if (finalRelRes.ok) {
+                      const release = await finalRelRes.json();
+                      clearTimers();
+                      setStatusBadge('Completed', 'success');
+                      setStepProgress(4, false);
+                      els.jobMessage.textContent = 'Export finished! Direct download URLs are ready below.';
+                      renderReleaseAssets(releaseTag, release.assets || []);
+                      showToast('Docker image tarball is ready to download!', 'success');
+                      return;
+                    }
+                  } else {
+                    clearTimers();
+                    setStatusBadge('Failed (' + (run.conclusion || 'error') + ')', 'error');
+                    setStepProgress(3, true);
+                    els.jobMessage.textContent = 'Workflow run #' + run.run_number + ' finished with conclusion: ' + (run.conclusion || 'failure') + '. Click "View Actions Run" for logs.';
+                    showToast('Workflow failed — check the GitHub Actions run logs.', 'error');
+                  }
+                }
+              }
+            }
+          } catch (err) {
+            els.jobMessage.textContent = 'Temporary network error while polling (' + err.message + '). Retrying...';
+          }
+        }
+
+        state.pollingTimer = setInterval(checkOnce, 5000);
+        checkOnce();
+      }
+
+      function runDemoSimulation() {
+        clearTimers();
+        setTab('export');
+        const demoImage = els.inputImage.value.trim() || 'nginx:alpine';
+        const demoPlatform = els.inputPlatform.value || 'linux/amd64';
+        const compress = els.inputCompress.checked;
+        const safeImg = demoImage.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const safePlat = demoPlatform.replace(/\//g, '-');
+        const ext = compress ? '.tar.gz' : '.tar';
+        const fileName = safeImg + '_' + safePlat + ext;
+        const demoTag = els.inputTag.value.trim() || generateTag();
+        const owner = els.cfgOwner.value.trim() || 'demo-user';
+        const repo = els.cfgRepo.value.trim() || 'docker-exporter';
+
+        els.inputImage.value = demoImage;
+        state.isRunning = true;
+        els.btnSubmit.disabled = true;
+        els.jobCard.classList.remove('hidden');
+        els.jobResults.classList.add('hidden');
+        els.jobRunLink.classList.add('hidden');
+        els.btnStopPoll.classList.remove('hidden');
+
+        els.jobTitle.textContent = demoImage + ' (' + demoPlatform + ') [Demo]';
+        setStatusBadge('Dispatching', 'pending');
+        setStepProgress(1, false);
+        els.jobMessage.textContent = '[Demo Mode] Simulating workflow_dispatch to ' + owner + '/' + repo + '...';
+        startClock();
+
+        state.demoTimeouts.push(setTimeout(function () {
+          setStatusBadge('Queued', 'pending');
+          setStepProgress(2, false);
+          els.jobMessage.textContent = '[Demo Mode] Runner ubuntu-latest picked up the job...';
+        }, 1200));
+
+        state.demoTimeouts.push(setTimeout(function () {
+          setStatusBadge('Exporting', 'running');
+          setStepProgress(3, false);
+          els.jobMessage.textContent = '[Demo Mode] Running crane pull --platform ' + demoPlatform + ' ' + demoImage + ' and packaging tarball...';
+        }, 2600));
+
+        state.demoTimeouts.push(setTimeout(function () {
+          clearTimers();
+          setStatusBadge('Completed (Demo)', 'success');
+          setStepProgress(4, false);
+          els.jobMessage.textContent = '[Demo Mode] Simulated GitHub Release published! Configure your repo & PAT above to run real exports.';
+          const baseUrl = 'https://github.com/' + owner + '/' + repo + '/releases/download/' + demoTag;
+          renderReleaseAssets(demoTag, [
+            {
+              name: fileName,
+              size: compress ? 21456896 : 48234496,
+              browser_download_url: baseUrl + '/' + fileName,
+            },
+            {
+              name: fileName + '.sha256',
+              size: 112,
+              browser_download_url: baseUrl + '/' + fileName + '.sha256',
+            },
+          ]);
+          showToast('Demo export complete!', 'success');
+        }, 4400));
+      }
+
+      async function loadRecentReleases() {
+        const cfg = getConfig();
+        if (!cfg.owner || !cfg.repo) {
+          els.settingsPanel.classList.remove('hidden');
+          showToast('Enter your GitHub Owner and Repository first.', 'error');
+          return;
+        }
+
+        els.historyContainer.innerHTML = '<div class="rounded-2xl bg-slate-900/60 border border-slate-800 p-6 text-center text-xs text-slate-400">Loading releases from ' + escapeHtml(cfg.owner + '/' + cfg.repo) + '...</div>';
+
+        const url = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/releases?per_page=10';
+        try {
+          const res = await ghFetch(url, cfg.token);
+          if (!res.ok) {
+            throw new Error('HTTP ' + res.status + ' — check repository name or token permissions');
+          }
+          const releases = await res.json();
+          els.historyCountBadge.textContent = String(releases.length);
+          els.historyCountBadge.classList.remove('hidden');
+
+          if (!releases.length) {
+            els.historyContainer.innerHTML = '<div class="rounded-2xl bg-slate-900/60 border border-slate-800 border-dashed p-8 text-center text-sm text-slate-400">No releases found in <span class="mono text-slate-200">' + escapeHtml(cfg.owner + '/' + cfg.repo) + '</span> yet.</div>';
+            return;
+          }
+
+          els.historyContainer.innerHTML = '';
+          releases.forEach(function (rel) {
+            const card = document.createElement('div');
+            card.className = 'rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3';
+
+            const assetsHtml = (rel.assets || []).map(function (a) {
+              return (
+                '<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950 border border-slate-800/80 px-3 py-2">' +
+                  '<div class="min-w-0 flex-1">' +
+                    '<span class="text-xs text-slate-200 mono break-all">' + escapeHtml(a.name) + '</span>' +
+                    '<span class="ml-2 text-[11px] text-slate-500">' + escapeHtml(formatBytes(a.size)) + '</span>' +
+                  '</div>' +
+                  '<div class="flex items-center gap-1.5 shrink-0">' +
+                    '<button type="button" data-copy-url="' + escapeHtml(a.browser_download_url) + '" class="copy-asset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition">Copy URL</button>' +
+                    '<a href="' + escapeHtml(a.browser_download_url) + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Download</a>' +
+                  '</div>' +
+                '</div>'
+              );
+            }).join('');
+
+            const publishedDate = rel.published_at ? new Date(rel.published_at).toLocaleString() : '';
+            card.innerHTML =
+              '<div class="flex flex-wrap items-center justify-between gap-2">' +
+                '<div class="min-w-0">' +
+                  '<div class="text-sm font-semibold text-white truncate">' + escapeHtml(rel.name || rel.tag_name) + '</div>' +
+                  '<div class="text-xs text-slate-400 mono">' + escapeHtml(rel.tag_name) + (publishedDate ? ' &middot; ' + escapeHtml(publishedDate) : '') + '</div>' +
+                '</div>' +
+                '<a href="' + escapeHtml(rel.html_url) + '" target="_blank" rel="noopener noreferrer" class="text-xs text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1">Release Page <i data-lucide="external-link" class="w-3 h-3"></i></a>' +
+              '</div>' +
+              '<div class="space-y-2">' + (assetsHtml || '<p class="text-xs text-slate-500">No assets attached.</p>') + '</div>';
+
+            els.historyContainer.appendChild(card);
+          });
+          safeIconRefresh();
+        } catch (err) {
+          els.historyContainer.innerHTML = '<div class="rounded-2xl bg-rose-950/30 border border-rose-500/30 p-5 text-xs text-rose-300">Failed to load releases: ' + escapeHtml(err.message) + '</div>';
+        }
+      }
+
+      // Event Listeners
+      els.btnToggleSettings.addEventListener('click', function () {
+        els.settingsPanel.classList.toggle('hidden');
+      });
+      els.btnCloseSettings.addEventListener('click', function () {
+        els.settingsPanel.classList.add('hidden');
+      });
+      els.btnToggleToken.addEventListener('click', function () {
+        const isPwd = els.cfgToken.type === 'password';
+        els.cfgToken.type = isPwd ? 'text' : 'password';
+        els.btnToggleToken.innerHTML = isPwd ? '<i data-lucide="eye-off" class="w-4 h-4"></i>' : '<i data-lucide="eye" class="w-4 h-4"></i>';
+        safeIconRefresh();
+      });
+
+      [els.cfgOwner, els.cfgRepo, els.cfgToken].forEach(function (input) {
+        input.addEventListener('input', updateConfigIndicator);
+      });
+
+      els.btnSaveConfig.addEventListener('click', saveConfig);
+      els.btnClearConfig.addEventListener('click', clearConfig);
+
+      els.tabExport.addEventListener('click', function () { setTab('export'); });
+      els.tabHistory.addEventListener('click', function () {
+        setTab('history');
+        const cfg = getConfig();
+        if (cfg.owner && cfg.repo) {
+          loadRecentReleases();
+        }
+      });
+
+      document.querySelectorAll('.quick-fill-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          els.inputImage.value = btn.getAttribute('data-quick-image');
+          els.inputImage.focus();
+        });
+      });
+
+      els.exportForm.addEventListener('submit', triggerExport);
+      els.btnDemo.addEventListener('click', runDemoSimulation);
+
+      els.btnStopPoll.addEventListener('click', function () {
+        clearTimers();
+        setStatusBadge('Polling Stopped', 'pending');
+        els.jobMessage.textContent = 'Stopped polling. Your workflow may still be running on GitHub Actions.';
+        showToast('Polling cancelled.', 'info');
+      });
+
+      els.btnCopyCmd.addEventListener('click', function () {
+        if (state.currentCmd) {
+          copyText(state.currentCmd, 'Offline import command copied!');
+        }
+      });
+
+      els.btnRefreshHistory.addEventListener('click', loadRecentReleases);
+
+      // Event delegation for dynamically rendered Copy URL buttons
+      document.addEventListener('click', function (e) {
+        const btn = e.target.closest('.copy-asset-btn');
+        if (btn) {
+          const url = btn.getAttribute('data-copy-url');
+          if (url) copyText(url, 'Direct download URL copied!');
+        }
+      });
+
+      // Init
+      loadConfig();
+      safeIconRefresh();
+    })();
+  </script>
+</body>
+</html>
