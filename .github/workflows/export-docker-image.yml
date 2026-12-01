@@ -1,0 +1,154 @@
+name: Export Docker Image to Tarball
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Docker image name with tag (e.g. nginx:alpine or ghcr.io/org/app:v1.0)"
+        required: true
+        type: string
+      platform:
+        description: "Target CPU architecture"
+        required: true
+        default: "linux/amd64"
+        type: choice
+        options:
+          - linux/amd64
+          - linux/arm64
+          - linux/arm/v7
+          - linux/386
+      compress:
+        description: "Gzip compress output (.tar.gz)"
+        required: false
+        default: true
+        type: boolean
+      release_tag:
+        description: "Optional custom Release tag (auto-generated if left blank)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install crane
+        uses: imjasonh/setup-crane@v0.1
+
+      - name: Optional private registry login
+        if: ${{ secrets.REGISTRY_USERNAME != '' && secrets.REGISTRY_PASSWORD != '' }}
+        env:
+          REGISTRY_SERVER: ${{ secrets.REGISTRY_SERVER || 'index.docker.io' }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          echo "$REGISTRY_PASSWORD" | crane auth login "$REGISTRY_SERVER" -u "$REGISTRY_USERNAME" --password-stdin
+
+      - name: Pull image and save tarball
+        id: export
+        env:
+          IMAGE: ${{ inputs.image }}
+          PLATFORM: ${{ inputs.platform }}
+          COMPRESS: ${{ inputs.compress }}
+          CUSTOM_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          # Sanitize image name and platform for safe filenames
+          SAFE_IMAGE=$(echo "$IMAGE" | sed 's|[^a-zA-Z0-9._-]|_|g')
+          SAFE_PLAT=$(echo "$PLATFORM" | tr '/' '-')
+          BASE_NAME="${SAFE_IMAGE}_${SAFE_PLAT}"
+          TAR_PATH="dist/${BASE_NAME}.tar"
+
+          echo "Pulling ${IMAGE} (${PLATFORM})..."
+          crane pull --platform "$PLATFORM" "$IMAGE" "$TAR_PATH"
+
+          if [ "$COMPRESS" = "true" ]; then
+            echo "Compressing tarball with gzip..."
+            gzip -1 "$TAR_PATH"
+            FINAL_FILE="${BASE_NAME}.tar.gz"
+          else
+            FINAL_FILE="${BASE_NAME}.tar"
+          fi
+
+          FINAL_PATH="dist/${FINAL_FILE}"
+          FILE_SIZE_BYTES=$(stat -c%s "$FINAL_PATH")
+          FILE_SIZE_HUMAN=$(du -h "$FINAL_PATH" | cut -f1)
+
+          # Generate SHA-256 checksum
+          (cd dist && sha256sum "$FINAL_FILE" > "${FINAL_FILE}.sha256")
+
+          # GitHub Releases limits each individual asset to 2 GiB (2,147,483,648 bytes).
+          # Split automatically into 1900 MiB chunks if the archive exceeds 1.9 GiB.
+          MAX_BYTES=$((1900 * 1024 * 1024))
+          IS_SPLIT="false"
+          if [ "$FILE_SIZE_BYTES" -gt "$MAX_BYTES" ]; then
+            echo "Archive (${FILE_SIZE_HUMAN}) exceeds 1.9 GiB; splitting into chunks..."
+            (cd dist && split -b 1900M "$FINAL_FILE" "${FINAL_FILE}.part-")
+            rm -f "$FINAL_PATH"
+            IS_SPLIT="true"
+          fi
+
+          TAG="${CUSTOM_TAG:-export-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_RUN_NUMBER}}"
+
+          {
+            echo "tag=${TAG}"
+            echo "final_file=${FINAL_FILE}"
+            echo "file_size=${FILE_SIZE_HUMAN}"
+            echo "is_split=${IS_SPLIT}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release with direct download URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.export.outputs.tag }}
+          IMAGE: ${{ inputs.image }}
+          PLATFORM: ${{ inputs.platform }}
+          FINAL_FILE: ${{ steps.export.outputs.final_file }}
+          FILE_SIZE: ${{ steps.export.outputs.file_size }}
+          IS_SPLIT: ${{ steps.export.outputs.is_split }}
+        run: |
+          set -euo pipefail
+
+          NOTES="Offline Docker image export for \`${IMAGE}\` (\`${PLATFORM}\`, ${FILE_SIZE})."
+          gh release create "$TAG" dist/* \
+            --title "Docker Export: ${IMAGE} (${PLATFORM})" \
+            --notes "$NOTES"
+
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+
+          {
+            echo "## Docker Image Export Ready"
+            echo ""
+            echo "- **Image:** \`${IMAGE}\`"
+            echo "- **Platform:** \`${PLATFORM}\`"
+            echo "- **Archive Size:** ${FILE_SIZE}"
+            echo ""
+            echo "### Direct Download URLs"
+            for f in dist/*; do
+              fname=$(basename "$f")
+              echo "- [\`${fname}\`](${BASE_URL}/${fname})"
+              echo "  \`${BASE_URL}/${fname}\`"
+            done
+            echo ""
+            echo "### Offline Import Command"
+            if [ "$IS_SPLIT" = "true" ]; then
+              echo '```bash'
+              echo "# 1. Download all .part-* files, then reassemble and load:"
+              echo "cat ${FINAL_FILE}.part-* > ${FINAL_FILE}"
+              echo "sha256sum -c ${FINAL_FILE}.sha256"
+              echo "docker load -i ${FINAL_FILE}"
+              echo '```'
+            else
+              echo '```bash'
+              echo "curl -L -O \"${BASE_URL}/${FINAL_FILE}\""
+              echo "docker load -i \"${FINAL_FILE}\""
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Direct download URL: ${BASE_URL}/${FINAL_FILE}"
