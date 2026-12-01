@@ -131,6 +131,24 @@
           </button>
         </div>
       </div>
+
+      <div class="pt-3 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        <div>
+          <label for="cfg-proxy-preset" class="block text-xs font-medium text-slate-300 mb-1">Download Proxy / Mirror <span class="text-slate-500">(CN)</span></label>
+          <select id="cfg-proxy-preset" class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2 text-sm text-white outline-none">
+            <option value="">Direct (No Proxy)</option>
+            <option value="https://gh-proxy.com/">gh-proxy.com</option>
+            <option value="https://ghfast.top/">ghfast.top</option>
+            <option value="https://ghproxy.net/">ghproxy.net</option>
+            <option value="custom">Custom Prefix...</option>
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label for="cfg-proxy-url" class="block text-xs font-medium text-slate-300 mb-1">Proxy Prefix URL <span class="text-slate-500">(prepended to github.com download links)</span></label>
+          <input id="cfg-proxy-url" type="url" placeholder="https://gh-proxy.com/  (leave blank for direct GitHub URL)" autocomplete="off"
+            class="w-full rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none mono" />
+        </div>
+      </div>
     </section>
 
     <!-- View Tabs -->
@@ -251,12 +269,15 @@
 
         <!-- Direct Download Results -->
         <div id="job-results" class="hidden p-5 space-y-4">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="text-sm font-semibold text-emerald-400 flex items-center gap-2">
               <i data-lucide="check-circle-2" class="w-4 h-4"></i>
               Direct Download Links Ready
             </h3>
-            <span id="result-release-tag" class="text-xs mono px-2 py-0.5 rounded bg-slate-800 text-slate-300"></span>
+            <div class="flex items-center gap-2">
+              <span id="result-proxy-badge" class="hidden text-[11px] mono px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30"></span>
+              <span id="result-release-tag" class="text-xs mono px-2 py-0.5 rounded bg-slate-800 text-slate-300"></span>
+            </div>
           </div>
 
           <div id="asset-list" class="space-y-2.5"></div>
@@ -309,6 +330,8 @@
         startTime: null,
         isRunning: false,
         currentCmd: '',
+        lastResult: null,
+        lastReleases: null,
       };
 
       // DOM refs
@@ -322,6 +345,9 @@
         cfgBranch: document.getElementById('cfg-branch'),
         cfgWorkflow: document.getElementById('cfg-workflow'),
         cfgToken: document.getElementById('cfg-token'),
+        cfgProxyPreset: document.getElementById('cfg-proxy-preset'),
+        cfgProxyUrl: document.getElementById('cfg-proxy-url'),
+        resultProxyBadge: document.getElementById('result-proxy-badge'),
         btnToggleToken: document.getElementById('btn-toggle-token'),
         btnSaveConfig: document.getElementById('btn-save-config'),
         btnClearConfig: document.getElementById('btn-clear-config'),
@@ -431,6 +457,39 @@
         return 'export-' + stamp + '-' + rand;
       }
 
+      const PROXY_PRESETS = ['', 'https://gh-proxy.com/', 'https://ghfast.top/', 'https://ghproxy.net/'];
+
+      function normalizeProxyPrefix(prefix) {
+        const cleaned = String(prefix || '').trim();
+        if (!cleaned) return '';
+        return cleaned.endsWith('/') ? cleaned : cleaned + '/';
+      }
+
+      function applyDownloadProxy(rawUrl) {
+        const prefix = normalizeProxyPrefix(els.cfgProxyUrl.value);
+        if (!prefix || !rawUrl) return rawUrl;
+        if (rawUrl.indexOf(prefix) === 0) return rawUrl;
+        return prefix + rawUrl;
+      }
+
+      function syncProxyPresetFromInput() {
+        const val = normalizeProxyPrefix(els.cfgProxyUrl.value);
+        if (PROXY_PRESETS.indexOf(val) !== -1) {
+          els.cfgProxyPreset.value = val;
+        } else {
+          els.cfgProxyPreset.value = 'custom';
+        }
+      }
+
+      function refreshRenderedLinks() {
+        if (state.lastResult) {
+          renderReleaseAssets(state.lastResult.tag, state.lastResult.assets);
+        }
+        if (state.lastReleases) {
+          renderReleasesList(state.lastReleases);
+        }
+      }
+
       function getConfig() {
         return {
           owner: els.cfgOwner.value.trim(),
@@ -438,6 +497,7 @@
           branch: els.cfgBranch.value.trim() || 'main',
           workflow: els.cfgWorkflow.value.trim() || 'export-docker-image.yml',
           token: els.cfgToken.value.trim(),
+          proxyPrefix: normalizeProxyPrefix(els.cfgProxyUrl.value),
         };
       }
 
@@ -457,6 +517,10 @@
             if (cfg.branch) els.cfgBranch.value = cfg.branch;
             if (cfg.workflow) els.cfgWorkflow.value = cfg.workflow;
             if (cfg.token) els.cfgToken.value = cfg.token;
+            if (typeof cfg.proxyPrefix === 'string') {
+              els.cfgProxyUrl.value = cfg.proxyPrefix;
+              syncProxyPresetFromInput();
+            }
           }
         } catch (err) {
           // Storage blocked or unavailable
@@ -466,6 +530,8 @@
 
       function saveConfig() {
         const cfg = getConfig();
+        els.cfgProxyUrl.value = cfg.proxyPrefix;
+        syncProxyPresetFromInput();
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
           showToast('GitHub configuration saved in browser storage.', 'success');
@@ -473,6 +539,7 @@
           showToast('Configuration active for this session (browser storage unavailable).', 'info');
         }
         updateConfigIndicator();
+        refreshRenderedLinks();
       }
 
       function clearConfig() {
@@ -481,12 +548,15 @@
         els.cfgBranch.value = 'main';
         els.cfgWorkflow.value = 'export-docker-image.yml';
         els.cfgToken.value = '';
+        els.cfgProxyUrl.value = '';
+        els.cfgProxyPreset.value = '';
         try {
           localStorage.removeItem(STORAGE_KEY);
         } catch (err) {
           // ignore
         }
         updateConfigIndicator();
+        refreshRenderedLinks();
         showToast('Saved configuration cleared.', 'info');
       }
 
@@ -576,13 +646,22 @@
       }
 
       function renderReleaseAssets(tag, assets) {
+        state.lastResult = { tag: tag, assets: assets };
         els.resultReleaseTag.textContent = tag;
+        const activeProxy = normalizeProxyPrefix(els.cfgProxyUrl.value);
+        if (activeProxy) {
+          els.resultProxyBadge.textContent = 'Proxy: ' + activeProxy.replace(/^https?:\/\//, '').replace(/\/$/, '');
+          els.resultProxyBadge.classList.remove('hidden');
+        } else {
+          els.resultProxyBadge.classList.add('hidden');
+        }
         els.assetList.innerHTML = '';
 
         const archiveAssets = assets.filter(function (a) { return !a.name.endsWith('.sha256'); });
         const hasSplit = archiveAssets.some(function (a) { return a.name.indexOf('.part-') !== -1; });
 
         assets.forEach(function (asset) {
+          const finalUrl = applyDownloadProxy(asset.browser_download_url);
           const row = document.createElement('div');
           row.className = 'rounded-xl bg-slate-950 border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
 
@@ -594,13 +673,13 @@
                 '<span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 shrink-0">' + escapeHtml(formatBytes(asset.size)) + '</span>' +
                 (isChecksum ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 shrink-0">SHA-256</span>' : '') +
               '</div>' +
-              '<div class="text-[11px] text-slate-400 mono truncate mt-1">' + escapeHtml(asset.browser_download_url) + '</div>' +
+              '<div class="text-[11px] text-slate-400 mono truncate mt-1">' + escapeHtml(finalUrl) + '</div>' +
             '</div>' +
             '<div class="flex items-center gap-2 shrink-0">' +
-              '<button type="button" data-copy-url="' + escapeHtml(asset.browser_download_url) + '" class="copy-asset-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">' +
+              '<button type="button" data-copy-url="' + escapeHtml(finalUrl) + '" class="copy-asset-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">' +
                 '<i data-lucide="copy" class="w-3.5 h-3.5"></i>Copy URL' +
               '</button>' +
-              '<a href="' + escapeHtml(asset.browser_download_url) + '" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">' +
+              '<a href="' + escapeHtml(finalUrl) + '" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">' +
                 '<i data-lucide="download" class="w-3.5 h-3.5"></i>Download' +
               '</a>' +
             '</div>';
@@ -612,11 +691,11 @@
         let cmd = '';
         if (hasSplit) {
           const baseName = archiveAssets[0].name.split('.part-')[0];
-          const curlLines = archiveAssets.map(function (a) { return 'curl -L -O "' + a.browser_download_url + '"'; }).join('\n');
+          const curlLines = archiveAssets.map(function (a) { return 'curl -L -O "' + applyDownloadProxy(a.browser_download_url) + '"'; }).join('\n');
           cmd = curlLines + '\ncat "' + baseName + '.part-"* > "' + baseName + '"\ndocker load -i "' + baseName + '"';
         } else if (archiveAssets.length > 0) {
           const mainAsset = archiveAssets[0];
-          cmd = 'curl -L -O "' + mainAsset.browser_download_url + '"\ndocker load -i "' + mainAsset.name + '"';
+          cmd = 'curl -L -O "' + applyDownloadProxy(mainAsset.browser_download_url) + '"\ndocker load -i "' + mainAsset.name + '"';
         } else {
           cmd = '# No tarball assets found in this release.';
         }
@@ -875,6 +954,44 @@
         }, 4400));
       }
 
+      function renderReleasesList(releases) {
+        els.historyContainer.innerHTML = '';
+        releases.forEach(function (rel) {
+          const card = document.createElement('div');
+          card.className = 'rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3';
+
+          const assetsHtml = (rel.assets || []).map(function (a) {
+            const finalUrl = applyDownloadProxy(a.browser_download_url);
+            return (
+              '<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950 border border-slate-800/80 px-3 py-2">' +
+                '<div class="min-w-0 flex-1">' +
+                  '<span class="text-xs text-slate-200 mono break-all">' + escapeHtml(a.name) + '</span>' +
+                  '<span class="ml-2 text-[11px] text-slate-500">' + escapeHtml(formatBytes(a.size)) + '</span>' +
+                '</div>' +
+                '<div class="flex items-center gap-1.5 shrink-0">' +
+                  '<button type="button" data-copy-url="' + escapeHtml(finalUrl) + '" class="copy-asset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition">Copy URL</button>' +
+                  '<a href="' + escapeHtml(finalUrl) + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Download</a>' +
+                '</div>' +
+              '</div>'
+            );
+          }).join('');
+
+          const publishedDate = rel.published_at ? new Date(rel.published_at).toLocaleString() : '';
+          card.innerHTML =
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+              '<div class="min-w-0">' +
+                '<div class="text-sm font-semibold text-white truncate">' + escapeHtml(rel.name || rel.tag_name) + '</div>' +
+                '<div class="text-xs text-slate-400 mono">' + escapeHtml(rel.tag_name) + (publishedDate ? ' &middot; ' + escapeHtml(publishedDate) : '') + '</div>' +
+              '</div>' +
+              '<a href="' + escapeHtml(rel.html_url) + '" target="_blank" rel="noopener noreferrer" class="text-xs text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1">Release Page <i data-lucide="external-link" class="w-3 h-3"></i></a>' +
+            '</div>' +
+            '<div class="space-y-2">' + (assetsHtml || '<p class="text-xs text-slate-500">No assets attached.</p>') + '</div>';
+
+          els.historyContainer.appendChild(card);
+        });
+        safeIconRefresh();
+      }
+
       async function loadRecentReleases() {
         const cfg = getConfig();
         if (!cfg.owner || !cfg.repo) {
@@ -900,40 +1017,8 @@
             return;
           }
 
-          els.historyContainer.innerHTML = '';
-          releases.forEach(function (rel) {
-            const card = document.createElement('div');
-            card.className = 'rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3';
-
-            const assetsHtml = (rel.assets || []).map(function (a) {
-              return (
-                '<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950 border border-slate-800/80 px-3 py-2">' +
-                  '<div class="min-w-0 flex-1">' +
-                    '<span class="text-xs text-slate-200 mono break-all">' + escapeHtml(a.name) + '</span>' +
-                    '<span class="ml-2 text-[11px] text-slate-500">' + escapeHtml(formatBytes(a.size)) + '</span>' +
-                  '</div>' +
-                  '<div class="flex items-center gap-1.5 shrink-0">' +
-                    '<button type="button" data-copy-url="' + escapeHtml(a.browser_download_url) + '" class="copy-asset-btn px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition">Copy URL</button>' +
-                    '<a href="' + escapeHtml(a.browser_download_url) + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Download</a>' +
-                  '</div>' +
-                '</div>'
-              );
-            }).join('');
-
-            const publishedDate = rel.published_at ? new Date(rel.published_at).toLocaleString() : '';
-            card.innerHTML =
-              '<div class="flex flex-wrap items-center justify-between gap-2">' +
-                '<div class="min-w-0">' +
-                  '<div class="text-sm font-semibold text-white truncate">' + escapeHtml(rel.name || rel.tag_name) + '</div>' +
-                  '<div class="text-xs text-slate-400 mono">' + escapeHtml(rel.tag_name) + (publishedDate ? ' &middot; ' + escapeHtml(publishedDate) : '') + '</div>' +
-                '</div>' +
-                '<a href="' + escapeHtml(rel.html_url) + '" target="_blank" rel="noopener noreferrer" class="text-xs text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1">Release Page <i data-lucide="external-link" class="w-3 h-3"></i></a>' +
-              '</div>' +
-              '<div class="space-y-2">' + (assetsHtml || '<p class="text-xs text-slate-500">No assets attached.</p>') + '</div>';
-
-            els.historyContainer.appendChild(card);
-          });
-          safeIconRefresh();
+          state.lastReleases = releases;
+          renderReleasesList(releases);
         } catch (err) {
           els.historyContainer.innerHTML = '<div class="rounded-2xl bg-rose-950/30 border border-rose-500/30 p-5 text-xs text-rose-300">Failed to load releases: ' + escapeHtml(err.message) + '</div>';
         }
@@ -955,6 +1040,21 @@
 
       [els.cfgOwner, els.cfgRepo, els.cfgToken].forEach(function (input) {
         input.addEventListener('input', updateConfigIndicator);
+      });
+
+      els.cfgProxyPreset.addEventListener('change', function () {
+        const val = els.cfgProxyPreset.value;
+        if (val === 'custom') {
+          els.cfgProxyUrl.focus();
+        } else {
+          els.cfgProxyUrl.value = val;
+          refreshRenderedLinks();
+        }
+      });
+
+      els.cfgProxyUrl.addEventListener('input', function () {
+        syncProxyPresetFromInput();
+        refreshRenderedLinks();
       });
 
       els.btnSaveConfig.addEventListener('click', saveConfig);
