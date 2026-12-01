@@ -120,11 +120,11 @@ jobs:
 
           NOTES="Offline Docker image export for \`${IMAGE}\` (\`${PLATFORM}\`, ${FILE_SIZE})."
           gh release create "$TAG" dist/* \
-            --title "Docker Export: ${IMAGE} (${PLATFORM})" \
-            --notes "$NOTES"
-
+          --repo "$GITHUB_REPOSITORY" \
+          --target "$GITHUB_SHA" \
+          --title "Docker Export: ${IMAGE} (${PLATFORM})" \
+          --notes "$NOTES" 
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-
           {
             echo "## Docker Image Export Ready"
             echo ""
