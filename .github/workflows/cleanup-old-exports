@@ -1,0 +1,108 @@
+schedule:
+    # Runs daily at 03:00 UTC
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: "Delete export releases older than this many days"
+        required: false
+        default: "7"
+        type: string
+      tag_prefix:
+        description: "Only delete releases whose tag starts with this prefix (blank = all releases)"
+        required: false
+        default: "export-"
+        type: string
+      dry_run:
+        description: "Preview matching releases without deleting them"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete expired export releases and tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETENTION_DAYS: ${{ inputs.retention_days || '7' }}
+          TAG_PREFIX: ${{ inputs.tag_prefix != '' && inputs.tag_prefix || (github.event_name == 'schedule' && 'export-' || '') }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          python3 - << 'EOF'
+          import datetime
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          retention_days = int(os.environ["RETENTION_DAYS"])
+          tag_prefix = os.environ.get("TAG_PREFIX", "")
+          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+
+          cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=retention_days)
+          print(f"Checking releases in {repo} older than {retention_days} days (before {cutoff.isoformat()}) with prefix '{tag_prefix}'")
+
+          raw = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/releases"],
+              text=True,
+          )
+          # gh api --paginate may concatenate JSON arrays across pages
+          releases = []
+          decoder = json.JSONDecoder()
+          idx = 0
+          raw = raw.strip()
+          while idx < len(raw):
+              obj, end = decoder.raw_decode(raw, idx)
+              if isinstance(obj, list):
+                  releases.extend(obj)
+              idx = end
+              while idx < len(raw) and raw[idx].isspace():
+                  idx += 1
+
+          matched = []
+          for rel in releases:
+              tag = rel.get("tag_name", "")
+              if tag_prefix and not tag.startswith(tag_prefix):
+                  continue
+              ts_str = rel.get("published_at") or rel.get("created_at")
+              if not ts_str:
+                  continue
+              ts = datetime.datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+              if ts < cutoff:
+                  matched.append((tag, ts_str))
+
+          summary_lines = [
+              "## Docker Export Release Cleanup",
+              "",
+              f"- **Retention:** {retention_days} days (cutoff `{cutoff.strftime('%Y-%m-%d %H:%M UTC')}`)",
+              f"- **Tag Prefix Filter:** `{tag_prefix or '(all)'}`",
+              f"- **Dry Run:** `{dry_run}`",
+              f"- **Matched Releases:** {len(matched)}",
+              "",
+          ]
+
+          for tag, ts_str in matched:
+              if dry_run:
+                  print(f"[DRY RUN] Would delete release & tag: {tag} ({ts_str})")
+                  summary_lines.append(f"- `[DRY RUN]` `{tag}` (published {ts_str})")
+              else:
+                  print(f"Deleting release & tag: {tag} ({ts_str})")
+                  subprocess.run(
+                      ["gh", "release", "delete", tag, "--cleanup-tag", "--yes"],
+                      check=True,
+                  )
+                  summary_lines.append(f"- Deleted `{tag}` (published {ts_str})")
+
+          if not matched:
+              summary_lines.append("No expired export releases found.")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("\n".join(summary_lines) + "\n")
+          EOF
