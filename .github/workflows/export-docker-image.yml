@@ -39,13 +39,17 @@ jobs:
         uses: imjasonh/setup-crane@v0.1
 
       - name: Optional private registry login
-        if: ${{ secrets.REGISTRY_USERNAME != '' && secrets.REGISTRY_PASSWORD != '' }}
         env:
           REGISTRY_SERVER: ${{ secrets.REGISTRY_SERVER || 'index.docker.io' }}
           REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
           REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
         run: |
-          echo "$REGISTRY_PASSWORD" | crane auth login "$REGISTRY_SERVER" -u "$REGISTRY_USERNAME" --password-stdin
+          if [ -n "$REGISTRY_USERNAME" ] && [ -n "$REGISTRY_PASSWORD" ]; then
+            echo "Logging in to ${REGISTRY_SERVER}..."
+            echo "$REGISTRY_PASSWORD" | crane auth login "$REGISTRY_SERVER" -u "$REGISTRY_USERNAME" --password-stdin
+          else
+            echo "No private registry credentials configured; skipping login."
+          fi
 
       - name: Pull image and save tarball
         id: export
