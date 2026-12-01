@@ -1,20 +1,22 @@
-schedule:
-    # Runs daily at 03:00 UTC
-    - cron: "0 3 * * *"
+name: Cleanup Old Docker Export Releases
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
       retention_days:
-        description: "Delete export releases older than this many days"
+        description: 'Delete export releases older than this many days'
         required: false
-        default: "7"
+        default: '7'
         type: string
       tag_prefix:
-        description: "Only delete releases whose tag starts with this prefix (blank = all releases)"
+        description: 'Only delete releases whose tag starts with this prefix (blank = all releases)'
         required: false
-        default: "export-"
+        default: 'export-'
         type: string
       dry_run:
-        description: "Preview matching releases without deleting them"
+        description: 'Preview matching releases without deleting them'
         required: false
         default: false
         type: boolean
@@ -29,9 +31,10 @@ jobs:
       - name: Delete expired export releases and tags
         env:
           GH_TOKEN: ${{ github.token }}
-          RETENTION_DAYS: ${{ inputs.retention_days || '7' }}
-          TAG_PREFIX: ${{ inputs.tag_prefix != '' && inputs.tag_prefix || (github.event_name == 'schedule' && 'export-' || '') }}
-          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RETENTION_DAYS: ${{ inputs.retention_days }}
+          INPUT_TAG_PREFIX: ${{ inputs.tag_prefix }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           python3 - << 'EOF'
           import datetime
@@ -40,9 +43,13 @@ jobs:
           import subprocess
 
           repo = os.environ["GITHUB_REPOSITORY"]
-          retention_days = int(os.environ["RETENTION_DAYS"])
-          tag_prefix = os.environ.get("TAG_PREFIX", "")
-          dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+          event_name = os.environ.get("EVENT_NAME", "")
+          retention_days = int(os.environ.get("INPUT_RETENTION_DAYS") or "7")
+          if event_name == "schedule":
+              tag_prefix = "export-"
+          else:
+              tag_prefix = os.environ.get("INPUT_TAG_PREFIX", "")
+          dry_run = os.environ.get("INPUT_DRY_RUN", "false").lower() == "true"
 
           cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=retention_days)
           print(f"Checking releases in {repo} older than {retention_days} days (before {cutoff.isoformat()}) with prefix '{tag_prefix}'")
@@ -51,7 +58,6 @@ jobs:
               ["gh", "api", "--paginate", f"repos/{repo}/releases"],
               text=True,
           )
-          # gh api --paginate may concatenate JSON arrays across pages
           releases = []
           decoder = json.JSONDecoder()
           idx = 0
